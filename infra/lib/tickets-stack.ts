@@ -1,12 +1,23 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
+import * as path from 'node:path';
 
 export class TicketsStack extends cdk.Stack {
   public readonly ticketsTable: dynamodb.Table;
   public readonly ticketEventsDlq: sqs.Queue;
   public readonly ticketEventsQueue: sqs.Queue;
+  public readonly createTicketFn: NodejsFunction;
+  public readonly getTicketByCodeFn: NodejsFunction;
+  public readonly listTicketsByStatusFn: NodejsFunction;
+  public readonly updateTicketStatusFn: NodejsFunction;
+  public readonly getTicketEventsFn: NodejsFunction;
+  public readonly notificationWorkerFn: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: cdk.StackProps = {}) {
     super(scope, id, props);
@@ -42,6 +53,86 @@ export class TicketsStack extends cdk.Stack {
         maxReceiveCount: 3,
       },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    this.createTicketFn = this.createFunction('createTicketFn', 'create-ticket.ts', {
+      timeoutSeconds: 15,
+      environment: { TICKET_EVENTS_QUEUE_URL: this.ticketEventsQueue.queueUrl },
+    });
+    this.getTicketByCodeFn = this.createFunction('getTicketByCodeFn', 'get-ticket-by-code.ts', {
+      timeoutSeconds: 15,
+    });
+    this.listTicketsByStatusFn = this.createFunction(
+      'listTicketsByStatusFn',
+      'list-tickets-by-status.ts',
+      { timeoutSeconds: 15 },
+    );
+    this.updateTicketStatusFn = this.createFunction(
+      'updateTicketStatusFn',
+      'update-ticket-status.ts',
+      {
+        timeoutSeconds: 15,
+        environment: { TICKET_EVENTS_QUEUE_URL: this.ticketEventsQueue.queueUrl },
+      },
+    );
+    this.getTicketEventsFn = this.createFunction('getTicketEventsFn', 'get-ticket-events.ts', {
+      timeoutSeconds: 15,
+    });
+    this.notificationWorkerFn = this.createFunction(
+      'notificationWorkerFn',
+      'notification-worker.ts',
+      { timeoutSeconds: 30 },
+    );
+
+    // Escritura + publicación de eventos (AP-01/AP-05).
+    this.ticketsTable.grantReadWriteData(this.createTicketFn);
+    this.ticketEventsQueue.grantSendMessages(this.createTicketFn);
+
+    // grantReadData incluye dynamodb:Scan por defecto en CDK; el código de la
+    // app nunca lo usa (cero Scan) y se acotaría con
+    // table.grant(fn, 'dynamodb:GetItem', 'dynamodb:Query') cubriendo también
+    // el ARN de GSI1 si se exigiera bloqueo a nivel IAM.
+    this.ticketsTable.grantReadData(this.getTicketByCodeFn);
+    this.ticketsTable.grantReadData(this.listTicketsByStatusFn);
+    this.ticketsTable.grantReadData(this.getTicketEventsFn);
+
+    this.ticketsTable.grantReadWriteData(this.updateTicketStatusFn);
+    this.ticketEventsQueue.grantSendMessages(this.updateTicketStatusFn);
+
+    this.ticketsTable.grantReadWriteData(this.notificationWorkerFn);
+    this.notificationWorkerFn.addEventSource(
+      new SqsEventSource(this.ticketEventsQueue, {
+        batchSize: 10,
+        reportBatchItemFailures: true,
+      }),
+    );
+  }
+
+  private createFunction(
+    id: string,
+    entryFilename: string,
+    options: { timeoutSeconds: number; environment?: Record<string, string> },
+  ): NodejsFunction {
+    // LogGroup explícito en vez del logRetention deprecado (evita el custom
+    // resource Custom::LogRetention con una Lambda extra).
+    const logGroup = new logs.LogGroup(this, `${id}LogGroup`, {
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    return new NodejsFunction(this, id, {
+      runtime: lambda.Runtime.NODEJS_26_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(options.timeoutSeconds),
+      handler: 'handler',
+      entry: path.join(__dirname, '../../src/handlers', entryFilename),
+      logGroup,
+      environment: {
+        TICKETS_TABLE_NAME: this.ticketsTable.tableName,
+        ...options.environment,
+      },
+      bundling: { minify: true, sourceMap: true },
     });
   }
 }
