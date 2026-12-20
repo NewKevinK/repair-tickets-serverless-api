@@ -226,4 +226,46 @@ describe('TicketsStack', () => {
       expect(workerChecked).toBe(1);
     });
   });
+
+  describe('HTTP API v2 y CfnOutputs', () => {
+    it('creates exactly one API with ProtocolType HTTP', () => {
+      const api = soleResource(template.findResources('AWS::ApiGatewayV2::Api'));
+
+      expect(api.Properties?.['ProtocolType']).toBe('HTTP');
+    });
+
+    it('registers exactly the 5 README routes with one AWS_PROXY integration each', () => {
+      const routes = template.findResources('AWS::ApiGatewayV2::Route');
+      expect(Object.keys(routes)).toHaveLength(5);
+
+      const routeKeys = Object.values(routes)
+        .map((route) => route.Properties?.['RouteKey'])
+        .sort();
+      expect(routeKeys).toEqual([
+        'GET /tickets',
+        'GET /tickets/{ticketCode}',
+        'GET /tickets/{ticketId}/events',
+        'PATCH /tickets/{ticketId}/status',
+        'POST /tickets',
+      ]);
+
+      const integrations = template.findResources('AWS::ApiGatewayV2::Integration');
+      expect(Object.keys(integrations)).toHaveLength(5);
+      for (const integration of Object.values(integrations)) {
+        expect(integration.Properties?.['IntegrationType']).toBe('AWS_PROXY');
+        expect(integration.Properties?.['IntegrationUri']).toBeDefined();
+      }
+    });
+
+    it('publishes the 4 expected CfnOutputs', () => {
+      const outputs = template.findOutputs('*');
+
+      expect(Object.keys(outputs).sort()).toEqual([
+        'ApiUrl',
+        'TicketEventsDlqUrl',
+        'TicketEventsQueueUrl',
+        'TicketsTableName',
+      ]);
+    });
+  });
 });

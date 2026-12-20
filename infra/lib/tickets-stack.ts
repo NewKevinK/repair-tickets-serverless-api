@@ -1,4 +1,12 @@
 import * as cdk from 'aws-cdk-lib';
+import {
+  CorsHttpMethod,
+  HttpApi,
+  HttpMethod,
+  HttpRoute,
+  HttpRouteKey,
+} from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
@@ -106,6 +114,58 @@ export class TicketsStack extends cdk.Stack {
         reportBatchItemFailures: true,
       }),
     );
+
+    const httpApi = new HttpApi(this, 'TicketsHttpApi', {
+      description: 'HTTP API v2 para el microservicio de tickets de reparación',
+      // En producción se restringe allowOrigins al dominio del frontend.
+      corsPreflight: {
+        allowMethods: [
+          CorsHttpMethod.GET,
+          CorsHttpMethod.POST,
+          CorsHttpMethod.PATCH,
+          CorsHttpMethod.OPTIONS,
+        ],
+        allowHeaders: ['content-type', 'x-correlation-id'],
+        allowOrigins: ['*'],
+      },
+    });
+
+    new HttpRoute(this, 'CreateTicketRoute', {
+      httpApi,
+      routeKey: HttpRouteKey.with('/tickets', HttpMethod.POST),
+      integration: new HttpLambdaIntegration('CreateTicketIntegration', this.createTicketFn),
+    });
+    new HttpRoute(this, 'GetTicketByCodeRoute', {
+      httpApi,
+      routeKey: HttpRouteKey.with('/tickets/{ticketCode}', HttpMethod.GET),
+      integration: new HttpLambdaIntegration('GetTicketByCodeIntegration', this.getTicketByCodeFn),
+    });
+    new HttpRoute(this, 'ListTicketsByStatusRoute', {
+      httpApi,
+      routeKey: HttpRouteKey.with('/tickets', HttpMethod.GET),
+      integration: new HttpLambdaIntegration(
+        'ListTicketsByStatusIntegration',
+        this.listTicketsByStatusFn,
+      ),
+    });
+    new HttpRoute(this, 'UpdateTicketStatusRoute', {
+      httpApi,
+      routeKey: HttpRouteKey.with('/tickets/{ticketId}/status', HttpMethod.PATCH),
+      integration: new HttpLambdaIntegration(
+        'UpdateTicketStatusIntegration',
+        this.updateTicketStatusFn,
+      ),
+    });
+    new HttpRoute(this, 'GetTicketEventsRoute', {
+      httpApi,
+      routeKey: HttpRouteKey.with('/tickets/{ticketId}/events', HttpMethod.GET),
+      integration: new HttpLambdaIntegration('GetTicketEventsIntegration', this.getTicketEventsFn),
+    });
+
+    new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint });
+    new cdk.CfnOutput(this, 'TicketsTableName', { value: this.ticketsTable.tableName });
+    new cdk.CfnOutput(this, 'TicketEventsQueueUrl', { value: this.ticketEventsQueue.queueUrl });
+    new cdk.CfnOutput(this, 'TicketEventsDlqUrl', { value: this.ticketEventsDlq.queueUrl });
   }
 
   private createFunction(
