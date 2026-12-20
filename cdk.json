@@ -1,0 +1,9 @@
+{
+  "app": "npx tsx infra/bin/app.ts",
+  "watch": {
+    "exclude": ["node_modules/**", "dist/**", "coverage/**", "cdk.out/**", "test/**"]
+  },
+  "context": {
+    "@aws-cdk/core:validateAgainstDefaultRules": true
+  }
+}
