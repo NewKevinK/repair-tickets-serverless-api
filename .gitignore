@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Build & test outputs
+dist/
+coverage/
+*.tsbuildinfo
+
+# AWS CDK
+cdk.out/
+.cdk.staging/
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+*.pem
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+
+# Local npm cache (sandbox workaround, not part of the project)
+.npm-cache/
