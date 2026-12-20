@@ -6,16 +6,16 @@ El proyecto aplica prácticas reales de backend en la nube sobre AWS: **DynamoDB
 
 ## Stack técnico
 
-| Capa | Tecnología |
-| :--- | :--- |
-| Lenguaje / Runtime | TypeScript 6 (`strict: true`) · Node.js 26 LTS (`nodejs26.x`) |
-| Compute / API | AWS Lambda (handlers nativos, sin Express/NestJS) · Amazon API Gateway (HTTP API) |
-| Persistencia | Amazon DynamoDB (`PAY_PER_REQUEST`, Single-Table Design + `GSI1` + TTL) |
-| Mensajería asíncrona | Amazon SQS (Standard) + Dead Letter Queue (`maxReceiveCount: 3`) |
-| Validación | Zod 4 |
-| Infraestructura (IaC) | AWS CDK v2 (`NodejsFunction` empaquetado con `esbuild`) |
-| Observabilidad | Amazon CloudWatch Logs (JSON estructurado + `correlationId`, retención 7 días) |
-| Calidad y testing | Jest 30 (`ts-jest`, `aws-sdk-client-mock`, `aws-cdk-lib/assertions`) · ESLint 10 (flat config) · Prettier 3 |
+| Capa                  | Tecnología                                                                                                  |
+| :-------------------- | :---------------------------------------------------------------------------------------------------------- |
+| Lenguaje / Runtime    | TypeScript 6 (`strict: true`) · Node.js 26 LTS (`nodejs26.x`)                                               |
+| Compute / API         | AWS Lambda (handlers nativos, sin Express/NestJS) · Amazon API Gateway (HTTP API)                           |
+| Persistencia          | Amazon DynamoDB (`PAY_PER_REQUEST`, Single-Table Design + `GSI1` + TTL)                                     |
+| Mensajería asíncrona  | Amazon SQS (Standard) + Dead Letter Queue (`maxReceiveCount: 3`)                                            |
+| Validación            | Zod 4                                                                                                       |
+| Infraestructura (IaC) | AWS CDK v2 (`NodejsFunction` empaquetado con `esbuild`)                                                     |
+| Observabilidad        | Amazon CloudWatch Logs (JSON estructurado + `correlationId`, retención 7 días)                              |
+| Calidad y testing     | Jest 30 (`ts-jest`, `aws-sdk-client-mock`, `aws-cdk-lib/assertions`) · ESLint 10 (flat config) · Prettier 3 |
 
 ## Arquitectura
 
@@ -66,52 +66,52 @@ flowchart LR
 
 ## Contrato de API REST
 
-| Método | Ruta | Uso | Éxito | Errores esperados | Descripción |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/tickets` | Interno | `201 Created` (`200 OK` si replay idempotente) | `400`, `409`, `500` | Valida entrada con Zod, genera código corto `UF-XXXX`, crea ticket + lookup + historial + registro de idempotencia en una transacción y publica `TicketCreated` en SQS. |
-| `GET` | `/tickets/{ticketCode}` | Público | `200 OK` | `400`, `404`, `500` | Consulta pública por código corto (`UF-XXXX`). Devuelve **solo** `ticketCode`, `deviceModel`, `status` y `updatedAt` (nunca datos de contacto). |
-| `GET` | `/tickets?status=...&limit=20&nextToken=...` | Interno | `200 OK` | `400`, `500` | Lista tickets filtrados por estado usando `GSI1` y paginación por cursor (`nextToken` en base64url sobre `LastEvaluatedKey`). |
-| `PATCH` | `/tickets/{ticketId}/status` | Interno | `200 OK` | `400`, `404`, `409`, `500` | Valida la transición contra la máquina de estados, ejecuta `TransactWrite` con bloqueo optimista y publica `TicketStatusChanged` en SQS. |
-| `GET` | `/tickets/{ticketId}/events` | Interno | `200 OK` | `400`, `404`, `500` | Devuelve el historial cronológico completo del ticket en un solo `Query`. |
+| Método  | Ruta                                         | Uso     | Éxito                                          | Errores esperados          | Descripción                                                                                                                                                             |
+| :------ | :------------------------------------------- | :------ | :--------------------------------------------- | :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST`  | `/tickets`                                   | Interno | `201 Created` (`200 OK` si replay idempotente) | `400`, `409`, `500`        | Valida entrada con Zod, genera código corto `UF-XXXX`, crea ticket + lookup + historial + registro de idempotencia en una transacción y publica `TicketCreated` en SQS. |
+| `GET`   | `/tickets/{ticketCode}`                      | Público | `200 OK`                                       | `400`, `404`, `500`        | Consulta pública por código corto (`UF-XXXX`). Devuelve **solo** `ticketCode`, `deviceModel`, `status` y `updatedAt` (nunca datos de contacto).                         |
+| `GET`   | `/tickets?status=...&limit=20&nextToken=...` | Interno | `200 OK`                                       | `400`, `500`               | Lista tickets filtrados por estado usando `GSI1` y paginación por cursor (`nextToken` en base64url sobre `LastEvaluatedKey`).                                           |
+| `PATCH` | `/tickets/{ticketId}/status`                 | Interno | `200 OK`                                       | `400`, `404`, `409`, `500` | Valida la transición contra la máquina de estados, ejecuta `TransactWrite` con bloqueo optimista y publica `TicketStatusChanged` en SQS.                                |
+| `GET`   | `/tickets/{ticketId}/events`                 | Interno | `200 OK`                                       | `400`, `404`, `500`        | Devuelve el historial cronológico completo del ticket en un solo `Query`.                                                                                               |
 
 ### Regla de idempotencia en `POST /tickets`
 
 Cada petición envía `idempotencyKey`. El backend calcula `requestHash` (SHA-256 del payload normalizado) y lo guarda junto al ticket creado en `IDEMP#<idempotencyKey>` con TTL de **24 horas**:
 
-* Misma `idempotencyKey` + mismo `requestHash` → responde **`200 OK`** con el ticket ya creado y `idempotentReplay: true` (sin duplicar ni volver a emitir evento).
-* Misma `idempotencyKey` + distinto `requestHash` → responde **`409 Conflict`**.
+- Misma `idempotencyKey` + mismo `requestHash` → responde **`200 OK`** con el ticket ya creado y `idempotentReplay: true` (sin duplicar ni volver a emitir evento).
+- Misma `idempotencyKey` + distinto `requestHash` → responde **`409 Conflict`**.
 
 ## Diseño de DynamoDB (Single-Table Design)
 
 Tabla única: **`TicketsTable`**
 
-* **Primary Key:** `PK` (Partition Key, `String`) + `SK` (Sort Key, `String`)
-* **GSI1:** `GSI1PK` (Partition Key, `String`) + `GSI1SK` (Sort Key, `String`) — proyección `INCLUDE` o `ALL`
-* **TTL Attribute:** `ttl` (epoch en segundos)
+- **Primary Key:** `PK` (Partition Key, `String`) + `SK` (Sort Key, `String`)
+- **GSI1:** `GSI1PK` (Partition Key, `String`) + `GSI1SK` (Sort Key, `String`) — proyección `INCLUDE` o `ALL`
+- **TTL Attribute:** `ttl` (epoch en segundos)
 
 ### Entidades
 
-| Entidad | `PK` | `SK` | `GSI1PK` | `GSI1SK` | Atributos clave |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Ticket | `TICKET#<ticketId>` | `METADATA` | `STATUS#<status>` | `<updatedAt>#<ticketId>` | `ticketId`, `ticketCode`, `status`, `deviceModel`, `issueDescription`, `customerName`, `customerContact`, `createdAt`, `updatedAt` |
-| Lookup público | `CODE#<ticketCode>` | `LOOKUP` | — | — | `ticketId`, `ticketCode`, `deviceModel`, `status`, `updatedAt` |
-| Historial | `TICKET#<ticketId>` | `EVENT#<isoDate>#<eventId>` | — | — | `eventId`, `fromStatus` (nullable en creación), `toStatus`, `note`, `actor`, `createdAt` |
-| Idempotencia API | `IDEMP#<idempotencyKey>` | `REQUEST` | — | — | `requestHash`, `ticketId`, `ticketCode`, `createdAt`, `ttl` (+24 h) |
-| Notificación enviada | `TICKET#<ticketId>` | `NOTIF#<eventId>` | — | — | `eventId`, `eventType`, `processedAt`, `ttl` (+30 días) |
+| Entidad              | `PK`                     | `SK`                        | `GSI1PK`          | `GSI1SK`                 | Atributos clave                                                                                                                    |
+| :------------------- | :----------------------- | :-------------------------- | :---------------- | :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket               | `TICKET#<ticketId>`      | `METADATA`                  | `STATUS#<status>` | `<updatedAt>#<ticketId>` | `ticketId`, `ticketCode`, `status`, `deviceModel`, `issueDescription`, `customerName`, `customerContact`, `createdAt`, `updatedAt` |
+| Lookup público       | `CODE#<ticketCode>`      | `LOOKUP`                    | —                 | —                        | `ticketId`, `ticketCode`, `deviceModel`, `status`, `updatedAt`                                                                     |
+| Historial            | `TICKET#<ticketId>`      | `EVENT#<isoDate>#<eventId>` | —                 | —                        | `eventId`, `fromStatus` (nullable en creación), `toStatus`, `note`, `actor`, `createdAt`                                           |
+| Idempotencia API     | `IDEMP#<idempotencyKey>` | `REQUEST`                   | —                 | —                        | `requestHash`, `ticketId`, `ticketCode`, `createdAt`, `ttl` (+24 h)                                                                |
+| Notificación enviada | `TICKET#<ticketId>`      | `NOTIF#<eventId>`           | —                 | —                        | `eventId`, `eventType`, `processedAt`, `ttl` (+30 días)                                                                            |
 
 > **Por qué se duplica `status`/`deviceModel`/`updatedAt` en `LOOKUP`:** permite que `GET /tickets/{ticketCode}` se resuelva con un solo `GetItem` y evita físicamente exponer `customerContact` o `issueDescription` en el endpoint público. Ambos ítems se actualizan juntos dentro del mismo `TransactWriteCommand`.
 
 ### Patrones de acceso (cero `Scan`)
 
-| ID | Caso de uso | Índice | Operación DynamoDB | Condición / Claves |
-| :--- | :--- | :--- | :--- | :--- |
-| `AP-01` | Crear ticket + lookup + evento + idempotencia | Tabla base | `TransactWriteItems` | `attribute_not_exists(PK)` en las 4 escrituras |
-| `AP-02` | Consulta pública por código corto | Tabla base | `GetItem` | `PK = CODE#<ticketCode>`, `SK = LOOKUP` |
-| `AP-03` | Listar tickets por estado (más recientes primero) | `GSI1` | `Query` | `GSI1PK = STATUS#<status>`, `ScanIndexForward: false`, `Limit` + `ExclusiveStartKey` |
-| `AP-04` | Leer estado actual antes de validar transición | Tabla base | `GetItem` | `PK = TICKET#<ticketId>`, `SK = METADATA` |
-| `AP-05` | Cambiar estado + actualizar lookup + agregar evento | Tabla base | `TransactWriteItems` | `ConditionExpression: #status = :expectedStatus` en `METADATA` |
-| `AP-06` | Consultar historial cronológico de un ticket | Tabla base | `Query` | `PK = TICKET#<ticketId>`, `begins_with(SK, "EVENT#")`, `ScanIndexForward: true` |
-| `AP-07` | Registrar notificación idempotente en worker | Tabla base | `PutItem` | `PK = TICKET#<ticketId>`, `SK = NOTIF#<eventId>`, `attribute_not_exists(PK)` |
+| ID      | Caso de uso                                         | Índice     | Operación DynamoDB   | Condición / Claves                                                                   |
+| :------ | :-------------------------------------------------- | :--------- | :------------------- | :----------------------------------------------------------------------------------- |
+| `AP-01` | Crear ticket + lookup + evento + idempotencia       | Tabla base | `TransactWriteItems` | `attribute_not_exists(PK)` en las 4 escrituras                                       |
+| `AP-02` | Consulta pública por código corto                   | Tabla base | `GetItem`            | `PK = CODE#<ticketCode>`, `SK = LOOKUP`                                              |
+| `AP-03` | Listar tickets por estado (más recientes primero)   | `GSI1`     | `Query`              | `GSI1PK = STATUS#<status>`, `ScanIndexForward: false`, `Limit` + `ExclusiveStartKey` |
+| `AP-04` | Leer estado actual antes de validar transición      | Tabla base | `GetItem`            | `PK = TICKET#<ticketId>`, `SK = METADATA`                                            |
+| `AP-05` | Cambiar estado + actualizar lookup + agregar evento | Tabla base | `TransactWriteItems` | `ConditionExpression: #status = :expectedStatus` en `METADATA`                       |
+| `AP-06` | Consultar historial cronológico de un ticket        | Tabla base | `Query`              | `PK = TICKET#<ticketId>`, `begins_with(SK, "EVENT#")`, `ScanIndexForward: true`      |
+| `AP-07` | Registrar notificación idempotente en worker        | Tabla base | `PutItem`            | `PK = TICKET#<ticketId>`, `SK = NOTIF#<eventId>`, `attribute_not_exists(PK)`         |
 
 ## Reglas de transición de estados
 
@@ -150,31 +150,31 @@ stateDiagram-v2
 
 ### Matriz de transiciones permitidas
 
-| Estado actual | Transiciones válidas | ¿Terminal? |
-| :--- | :--- | :--- |
-| `RECEIVED` | `IN_DIAGNOSIS`, `CANCELLED` | No |
-| `IN_DIAGNOSIS` | `WAITING_APPROVAL`, `WAITING_PARTS`, `IN_REPAIR`, `CANCELLED` | No |
-| `WAITING_APPROVAL` | `IN_REPAIR`, `WAITING_PARTS`, `CANCELLED` | No |
-| `WAITING_PARTS` | `IN_REPAIR`, `WAITING_APPROVAL`, `CANCELLED` | No |
-| `IN_REPAIR` | `READY`, `WAITING_PARTS`, `WAITING_APPROVAL`, `CANCELLED` | No |
-| `READY` | `DELIVERED`, `CANCELLED` | No |
-| `DELIVERED` | *(ninguna)* | Sí |
-| `CANCELLED` | *(ninguna)* | Sí |
+| Estado actual      | Transiciones válidas                                          | ¿Terminal? |
+| :----------------- | :------------------------------------------------------------ | :--------- |
+| `RECEIVED`         | `IN_DIAGNOSIS`, `CANCELLED`                                   | No         |
+| `IN_DIAGNOSIS`     | `WAITING_APPROVAL`, `WAITING_PARTS`, `IN_REPAIR`, `CANCELLED` | No         |
+| `WAITING_APPROVAL` | `IN_REPAIR`, `WAITING_PARTS`, `CANCELLED`                     | No         |
+| `WAITING_PARTS`    | `IN_REPAIR`, `WAITING_APPROVAL`, `CANCELLED`                  | No         |
+| `IN_REPAIR`        | `READY`, `WAITING_PARTS`, `WAITING_APPROVAL`, `CANCELLED`     | No         |
+| `READY`            | `DELIVERED`, `CANCELLED`                                      | No         |
+| `DELIVERED`        | _(ninguna)_                                                   | Sí         |
+| `CANCELLED`        | _(ninguna)_                                                   | Sí         |
 
 ### Invariantes de dominio
 
-* No se permite transición hacia el mismo estado (ej. `IN_REPAIR` → `IN_REPAIR`).
-* Cualquier transición no listada en la matriz o desde un estado terminal (`DELIVERED`, `CANCELLED`) responde **`409 Conflict`** con código `INVALID_STATUS_TRANSITION`.
-* Si dos peticiones concurrentes intentan cambiar el estado del mismo ticket, la segunda falla el `ConditionExpression` (`#status = :expectedStatus`) y responde **`409 Conflict`** con código `CONCURRENT_UPDATE`.
-* Al pasar a `CANCELLED`, el campo `note` es obligatorio (motivo de cancelación).
+- No se permite transición hacia el mismo estado (ej. `IN_REPAIR` → `IN_REPAIR`).
+- Cualquier transición no listada en la matriz o desde un estado terminal (`DELIVERED`, `CANCELLED`) responde **`409 Conflict`** con código `INVALID_STATUS_TRANSITION`.
+- Si dos peticiones concurrentes intentan cambiar el estado del mismo ticket, la segunda falla el `ConditionExpression` (`#status = :expectedStatus`) y responde **`409 Conflict`** con código `CONCURRENT_UPDATE`.
+- Al pasar a `CANCELLED`, el campo `note` es obligatorio (motivo de cancelación).
 
 ## Decisiones técnicas y compromisos
 
-* **Clientes SDK fuera del handler:** `DynamoDBDocumentClient` y `SQSClient` se instancian a nivel de módulo para reutilizar conexiones en *warm starts*.
-* **Entrega *at-least-once* en SQS:** `notification-worker` trata `ConditionalCheckFailedException` sobre `NOTIF#<eventId>` como mensaje ya procesado y responde con **`ReportBatchItemFailures`** para reintentar únicamente los ítems fallidos del lote. Tras 3 intentos, SQS envía el mensaje a la DLQ.
-* **IAM de mínimo privilegio:** permisos por función con `grantReadWriteData`, `grantReadData` y `grantSendMessages` en CDK.
-* **Logs estructurados:** JSON a stdout con `level`, `action`, `correlationId`, `ticketId` y `durationMs`.
-* **Nota de consistencia eventual (fuera de alcance v1):** publicar en SQS después del `TransactWrite` deja una ventana mínima de fallo si SQS no responde tras confirmar DynamoDB. En producción se resolvería con **DynamoDB Streams** o patrón *Transactional Outbox*.
+- **Clientes SDK fuera del handler:** `DynamoDBDocumentClient` y `SQSClient` se instancian a nivel de módulo para reutilizar conexiones en _warm starts_.
+- **Entrega _at-least-once_ en SQS:** `notification-worker` trata `ConditionalCheckFailedException` sobre `NOTIF#<eventId>` como mensaje ya procesado y responde con **`ReportBatchItemFailures`** para reintentar únicamente los ítems fallidos del lote. Tras 3 intentos, SQS envía el mensaje a la DLQ.
+- **IAM de mínimo privilegio:** permisos por función con `grantReadWriteData`, `grantReadData` y `grantSendMessages` en CDK.
+- **Logs estructurados:** JSON a stdout con `level`, `action`, `correlationId`, `ticketId` y `durationMs`.
+- **Nota de consistencia eventual (fuera de alcance v1):** publicar en SQS después del `TransactWrite` deja una ventana mínima de fallo si SQS no responde tras confirmar DynamoDB. En producción se resolvería con **DynamoDB Streams** o patrón _Transactional Outbox_.
 
 ## Estructura objetivo del proyecto
 
