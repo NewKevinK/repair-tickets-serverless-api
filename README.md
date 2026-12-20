@@ -207,12 +207,21 @@ npm run format:check   # Verifica formato con Prettier
 npm run format         # Formatea archivos con Prettier
 npm test               # Ejecuta suite Jest
 npm run check          # Ejecuta typecheck + lint + format:check + test
+npm run infra:synth    # Sintetiza la infraestructura CDK a cdk.out/ (sin tocar AWS)
+npm run infra:diff     # Compara la infraestructura sintetizada contra la desplegada
 ```
+
+## Infraestructura AWS CDK (Fase 4)
+
+- **Runtime:** las 6 Lambdas usan `Runtime.NODEJS_26_X` (`nodejs26.x`) con `Architecture.ARM_64` y empaquetado local con **esbuild** (`NodejsFunction`), sin Docker.
+- **Logs:** cada función crea su `logs.LogGroup` explícito (`RetentionDays.ONE_WEEK`, `RemovalPolicy.DESTROY`) en lugar del `logRetention` deprecado, que generaba un custom resource `Custom::LogRetention` con una Lambda adicional.
+- **App CDK:** `cdk.json` ejecuta `infra/bin/app.ts` con `npx tsx` (sin `ts-node`).
+- **Limpieza Fase 5:** tabla, colas y LogGroups usan `RemovalPolicy.DESTROY` para que `cdk destroy` no deje recursos huérfanos (en producción la tabla usaría `RETAIN` + PITR).
 
 ## Hoja de ruta
 
-- [ ] **Fase 1 — Base y contrato:** repo en GitHub, TypeScript, Jest, ESLint/Prettier, `README.md` y `AGENTS.md`.
-- [ ] **Fase 2 — Dominio puro con TDD:** máquina de estados, esquemas Zod, errores tipados y tests unitarios.
-- [ ] **Fase 3 — Repositorios, handlers y worker:** DynamoDB, SQS, `batchItemFailures` y tests con `aws-sdk-client-mock`.
-- [ ] **Fase 4 — Infraestructura AWS CDK:** `TicketsStack`, tests de aserciones y `cdk synth`.
+- [x] **Fase 1 — Base y contrato:** repo en GitHub, TypeScript, Jest, ESLint/Prettier, `README.md` y `AGENTS.md`.
+- [x] **Fase 2 — Dominio puro con TDD:** máquina de estados, esquemas Zod, errores tipados y tests unitarios.
+- [x] **Fase 3 — Repositorios, handlers y worker:** DynamoDB, SQS, `batchItemFailures` y tests con `aws-sdk-client-mock`.
+- [x] **Fase 4 — Infraestructura AWS CDK:** `TicketsStack`, tests de aserciones y `cdk synth`.
 - [ ] **Fase 5 — Despliegue, validación y limpieza:** pruebas reales desde terminal, evidencia en README y `cdk destroy`.
